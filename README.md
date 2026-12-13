@@ -21,6 +21,7 @@ generated against the tree the earlier ones produce:
 | `ps5-iw620-tx-priority.patch` | Maps IW620 STA TX TIDs 1→2, 3→0 and 5→4 within their access categories before queue selection and BA bookkeeping to avoid priority-triggered stalls. |
 | `ps5-iw620-fresh-fw.patch` | Resets the IW620 at probe when firmware from an earlier kernel is still running, so it is downloaded fresh (`ps5_fresh_fw=0` reuses it); reports a failure when association gets no response instead of timing out. |
 | `ps5-iw620-no-tdls.patch` | Stops advertising TDLS: the IW620 firmware rejects `TDLS_OPERATION` (0x122), and a peer's setup request then ends in a disconnect and a scan command that never returns. Without the flags `wpa_supplicant` declines the request. |
+| `ps5-iw620-rest-resume.patch` | Brings the IW620 back after rest mode (ACPI S3), which powers the chip off. When the firmware is not running at resume, the driver is torn down; `ps5_rest_fw_delay_ms` (default 10000) later the firmware is downloaded and the device is probed again. |
 
 ### IW620 HE and aggregation
 
@@ -79,6 +80,22 @@ Two independent causes, hence two patches:
    use `MOAL_IOCTL_WAIT_TIMEOUT`, capping each at 20s. That function backs both
    `.get_station` and `.dump_station`.
 
+### Rest mode
+
+Rest mode (ACPI S3) powers the IW620 off, so after the wake its firmware is
+gone (`PCIE9098_SCRATCH_3_REG` reads 0 instead of `0xfedcba00`). With host
+sleep still set the driver hangs. The rest-mode patch tears the driver down in
+resume, and a work item `ps5_rest_fw_delay_ms` later downloads the firmware.
+After the chip lost power that first firmware never delivers a received
+frame: scans work, but authentication times out. A second download or a
+function reset in place does not change that; removing the driver and probing
+it again does, so the work item then calls `device_reprobe()`. Probe resets
+the function while the firmware runs and downloads it again. Never reset the
+function while no firmware runs: the device does not come back until a reboot.
+
+On a base PS5 Wi-Fi was connected again about 27 s after the wake. Bluetooth
+(the chip's USB side, left in its boot ROM after rest) is not covered.
+
 ### Firmware auto-reset (off by default)
 
 `woal_request_fw_reload()` rejects every mode with `-EINVAL` unless the low byte
@@ -125,7 +142,7 @@ if [ "$(uname -r | cut -d. -f1)" -ge 7 ]; then
 fi
 for patch in ps5-iw620-rtnl-bounded-wait.patch ps5-iw620-he.patch \
     ps5-iw620-tx-min128.patch ps5-iw620-tx-priority.patch \
-    ps5-iw620-fresh-fw.patch; do
+    ps5-iw620-fresh-fw.patch ps5-iw620-rest-resume.patch; do
     git apply "../$patch" || exit 1
 done
 make

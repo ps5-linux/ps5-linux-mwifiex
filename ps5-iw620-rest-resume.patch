@@ -1,0 +1,133 @@
+diff --git a/mlinux/moal_pcie.c b/mlinux/moal_pcie.c
+index 8b91b16..f656024 100644
+--- a/mlinux/moal_pcie.c
++++ b/mlinux/moal_pcie.c
+@@ -55,6 +55,9 @@ Change log:
+ 
+ /* PCIE resume handler */
+ static int woal_pcie_resume(struct pci_dev *pdev);
++#if defined(PCIE9097) && LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
++static void woal_pcie_rest_cancel(void);
++#endif
+ static void woal_pcie_reg_dbg(moal_handle *phandle);
+ static void woal_pcie_unregister_dev(moal_handle *handle);
+ static void woal_pcie_cleanup(pcie_service_card *card);
+@@ -691,6 +694,9 @@ static void woal_pcie_remove(struct pci_dev *dev)
+ 		return;
+ 	}
+ 	cancel_work_sync(&card->reset_work);
++#if defined(PCIE9097) && LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
++	woal_pcie_rest_cancel();
++#endif
+ 	handle = card->handle;
+ 	if (!handle) {
+ 		PRINTM(MINFO, "PCIE card handle removed\n");
+@@ -895,6 +901,97 @@ done:
+ 	return ret;
+ }
+ 
++#if defined(PCIE9097) && LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
++/** IW620 firmware status, PCIE9098_SCRATCH_3_REG in BAR 2 */
++#define PS5_FW_STATUS_REG 0x1C6C
++/** PCIE_FIRMWARE_READY */
++#define PS5_FW_READY 0xfedcba00
++
++static unsigned int ps5_rest_fw_delay_ms = 10000;
++module_param(ps5_rest_fw_delay_ms, uint, 0644);
++MODULE_PARM_DESC(ps5_rest_fw_delay_ms,
++		 "Delay before the firmware is loaded again after rest mode, in ms");
++
++static moal_handle *ps5_rest_handle;
++
++/**
++ *  @brief Reload firmware, then reprobe, after rest mode
++ *
++ *  @param work     A pointer to work_struct
++ *
++ *  @return         N/A
++ */
++static void woal_pcie_rest_fw_work(struct work_struct *work)
++{
++	moal_handle *handle = ps5_rest_handle;
++	pcie_service_card *card;
++
++	if (!handle)
++		return;
++	card = (pcie_service_card *)handle->card;
++	PRINTM(MMSG, "wlan: loading the firmware again after rest mode\n");
++	handle->surprise_removed = MFALSE;
++	if (woal_do_flr(handle, false, false) != MLAN_STATUS_SUCCESS) {
++		PRINTM(MERROR, "wlan: firmware load after resume failed\n");
++		return;
++	}
++	/*
++	 * After power loss the first download leaves RX dead. Only remove and
++	 * probe fixes it: probe resets the function with firmware running,
++	 * then downloads. A reset without firmware loses the device.
++	 */
++	PRINTM(MMSG, "wlan: probing the device again after rest mode\n");
++	if (device_reprobe(&card->dev->dev))
++		PRINTM(MERROR, "wlan: probe after rest mode failed\n");
++}
++
++static DECLARE_DELAYED_WORK(ps5_rest_fw, woal_pcie_rest_fw_work);
++
++/**
++ *  @brief Cancel a pending rest mode reload
++ *
++ *  @return         N/A
++ */
++static void woal_pcie_rest_cancel(void)
++{
++	/* device_reprobe() runs remove from this work */
++	if (current_work() != &ps5_rest_fw.work)
++		cancel_delayed_work_sync(&ps5_rest_fw);
++	ps5_rest_handle = NULL;
++}
++
++/**
++ *  @brief Rest mode powers the IW620 off. If the firmware is gone at
++ *  resume, tear down and reload it ps5_rest_fw_delay_ms later.
++ *
++ *  @param pdev     A pointer to pci_dev structure
++ *  @param handle   A pointer to moal_handle structure
++ *
++ *  @return         MTRUE if the firmware was not running
++ */
++static t_u8 woal_pcie_resume_reload(struct pci_dev *pdev, moal_handle *handle)
++{
++	pcie_service_card *card = (pcie_service_card *)handle->card;
++	u32 status;
++
++	if (pdev->device != PCIE_DEVICE_ID_88W9097 || handle->pref_mac)
++		return MFALSE;
++	status = ioread32(card->pci_mmap1 + PS5_FW_STATUS_REG);
++	if (status == PS5_FW_READY)
++		return MFALSE;
++	PRINTM(MMSG,
++	       "wlan: firmware not running after resume (0x%08x), loading it again in %u ms\n",
++	       status, ps5_rest_fw_delay_ms);
++	handle->surprise_removed = MTRUE;
++	woal_do_flr(handle, true, false);
++	ps5_rest_handle = handle;
++	/* Reprobe needs the device lock, held in resume */
++	schedule_delayed_work(&ps5_rest_fw,
++			      msecs_to_jiffies(ps5_rest_fw_delay_ms));
++	return MTRUE;
++}
++#endif
++
+ /**
+  *  @brief Handle resume
+  *
+@@ -952,6 +1049,10 @@ static int woal_pcie_resume(struct pci_dev *pdev)
+ #endif
+ #endif
+ 	} else {
++#if defined(PCIE9097) && LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
++		if (woal_pcie_resume_reload(pdev, handle))
++			goto done;
++#endif
+ 		if (woal_check_driver_status(handle)) {
+ 			PRINTM(MERROR, "Resuem, device is in hang state\n");
+ 			LEAVE();
