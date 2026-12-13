@@ -21,6 +21,7 @@ TX_PATCH=$script_dir/ps5-iw620-tx-min128.patch
 PRIORITY_PATCH=$script_dir/ps5-iw620-tx-priority.patch
 FRESH_FW_PATCH=$script_dir/ps5-iw620-fresh-fw.patch
 NO_TDLS_PATCH=$script_dir/ps5-iw620-no-tdls.patch
+REST_PATCH=$script_dir/ps5-iw620-rest-resume.patch
 
 MODULE_DIR=/lib/modules/$KERNEL_RELEASE/extra/ps5-iw620
 MODPROBE_CONF=/etc/modprobe.d/ps5-iw620.conf
@@ -206,6 +207,16 @@ prepare_source() {
 		say "IW620 no-TDLS patch is already applied"
 	else
 		die "no-TDLS patch does not apply cleanly in $DRIVER_DIR"
+	fi
+
+	[ -f "$REST_PATCH" ] || die "patch file not found: $REST_PATCH"
+	if git_driver apply --check "$REST_PATCH" >/dev/null 2>&1; then
+		say "Applying IW620 rest-mode resume patch"
+		git_driver apply "$REST_PATCH"
+	elif git_driver apply -R --check "$REST_PATCH" >/dev/null 2>&1; then
+		say "IW620 rest-mode resume patch is already applied"
+	else
+		die "rest-mode resume patch does not apply cleanly in $DRIVER_DIR"
 	fi
 }
 
