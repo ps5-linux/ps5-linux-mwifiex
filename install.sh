@@ -38,7 +38,10 @@ FW_PATH=/lib/firmware/$FW_NAME
 # one becomes dead config. Revert to 0 0 0 here if a build regresses on it.
 #
 # country_ie_ignore=0 beacon_hints=0: follow the AP country (needs wireless-regdb).
-MOAL_OPTIONS="fw_name=$FW_NAME pcie_int_mode=1 drv_mode=1 cfg80211_wext=4 sta_name=mlan ext_scan=2 wifi_reset_config=0 sched_scan=0 ps_mode=2 auto_ds=2 amsdu_disable=1 country_ie_ignore=0 beacon_hints=0"
+#
+# pmqos=0: the iMX default holds a 0 us CPU latency request while connected,
+# which keeps every core polling in idle instead of sleeping.
+MOAL_OPTIONS="fw_name=$FW_NAME pcie_int_mode=1 drv_mode=1 cfg80211_wext=4 sta_name=mlan ext_scan=2 wifi_reset_config=0 sched_scan=0 ps_mode=2 auto_ds=2 amsdu_disable=1 country_ie_ignore=0 beacon_hints=0 pmqos=0"
 
 # Firmware auto-reset after a hang. OFF by default and deliberately separate:
 # both options are required together (woal_request_fw_reload() rejects every
