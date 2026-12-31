@@ -128,6 +128,7 @@ load_driver() {
 		ps_mode=2 \
 		auto_ds=2 \
 		amsdu_disable=1 \
+		pmqos=0 \
 		drvdbg="$DRVDBG"
 }
 
